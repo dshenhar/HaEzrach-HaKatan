@@ -15,7 +15,12 @@ Channel 13 is read by worker/site_scrapers.py - its news page, and then this
 sitemap, which is rebuilt too rarely to be the only source - so the address here
 is a record of where it lives rather than what the ingest reads.
 
-    ./run-job.sh haezrach-hakatan /app/migrate/fix_feeds.py
+Kikar HaShabbat moved its feed to a.kikar.co.il, whose robots.txt now refuses
+every crawler (December 2026), so nothing came from it after the 2nd. Its own
+site leaves its news sitemap open to every crawler, and that is what it reads now.
+
+    ./run-job.sh haezrach-hakatan /app/migrate/fix_feeds.py            every outlet here
+    ./run-job.sh haezrach-hakatan /app/migrate/fix_feeds.py "כיכר השבת"  only the ones named
 """
 import os, sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -33,7 +38,14 @@ FIX = {
     "ערוץ 13": ["https://13tv.co.il/Services/sitemapGenerator/xmls/news_sitemap.xml"],
     "וואלה": ["https://rss.walla.co.il/feed/1?type=main"],
     "שקוף": ["https://shakuf.co.il/feed"],
+    "כיכר השבת": ["https://www.kikar.co.il/news-sitemap.xml"],
 }
+
+# the outlets named on the command line, or every one above
+only = set(sys.argv[1:]) or set(FIX)
+FIX = {name: feeds for name, feeds in FIX.items() if name in only}
+for name in only - set(FIX):
+    print(f"! {name!r} is not in this script - nothing changed for it")
 
 found = set()
 for site in db.all_sites():
