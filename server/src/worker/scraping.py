@@ -11,6 +11,7 @@ import os
 import re
 import time
 from datetime import datetime, timedelta
+from functools import lru_cache
 from urllib.parse import urlparse
 
 import feedparser
@@ -239,6 +240,49 @@ def article_key(link: str) -> str:
     return f"mako:{found.group(1)}" if found else link
 
 
+# Three outlets refuse every server in a datacentre: their edge answers 403 to a
+# browser as readily as to a crawler that names itself, the news sitemaps they
+# publish for Google included (checked December 2026, from Cloud Run and from
+# elsewhere). The owner wants them in the feed, so until they let us in their
+# headlines come from Google News's feed of each site: the headline, the time and a
+# link through Google, nothing more. Their own sites are not asked at all. Google's
+# robots.txt does not open /rss/ to crawlers; the owner chose this knowing it, and
+# the methodology page says where these headlines come from. An outlet leaves this
+# list the day its own site answers. Channel 14 publishes at c14.co.il now - its
+# old address stopped in June.
+GOOGLE_NEWS = {
+    "ערוץ 7": "inn.co.il",
+    "ערוץ 14": "c14.co.il",
+    "מקור ראשון": "makorrishon.co.il",
+}
+GOOGLE_NEWS_FEED = "https://news.google.com/rss/search?q=site:{site}+when:1d&hl=he&gl=IL&ceid=IL:he"
+
+
+@lru_cache(maxsize=None)
+def google_news_entries(domain: str) -> tuple:
+    """One site's last day of headlines as Google News lists them, read once a run
+    however many feeds the outlet has. The outlet's name, which Google adds to the
+    end of every headline, is taken off, and there is no standfirst: what Google
+    puts there is the headline again with the name."""
+    try:
+        r = requests.get(GOOGLE_NEWS_FEED.format(site=domain), timeout=FEED_TIMEOUT,
+                         headers={"User-Agent": UA, "Accept-Language": "he-IL,he;q=0.9"})
+        r.raise_for_status()
+    except Exception as err:
+        print(f"  ! Google News for {domain}: {err}")
+        return ()
+    entries = []
+    for entry in feedparser.parse(r.content).get("entries", []):
+        title = entry.get("title", "")
+        source = (entry.get("source") or {}).get("title") or ""
+        if source and title.endswith(" - " + source):
+            title = title[: -len(source) - 3]
+        entry["title"] = title.strip()
+        entry["summary"] = ""
+        entries.append(entry)
+    return tuple(entries)
+
+
 def fetch_entries(site_name, url):
     """Return raw feed entries for one site, mirroring main.py:crawl.
 
@@ -246,6 +290,8 @@ def fetch_entries(site_name, url):
     publisher blocked the whole run - that was an hour of a 77-minute cycle.
     The bytes are fetched here with a timeout and handed to the parser instead.
     """
+    if site_name in GOOGLE_NEWS:
+        return list(google_news_entries(GOOGLE_NEWS[site_name]))
     if site_name in SCRAPERS:
         try:
             return SCRAPERS[site_name]().get("entries", [])
